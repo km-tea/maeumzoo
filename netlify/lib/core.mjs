@@ -63,7 +63,11 @@ export function createApi(q, env) {
     const classId = teacher(token);
     const [room] = await q('select school, grade, class_no from classes where id = $1', [classId]);
     const students = await q('select id, name, status from students where class_id = $1 order by id', [classId]);
-    for (const s of students) { s.cards = await cardsOf(s.id); s.comments = await commentsOf(s.id); delete s.id; }
+    for (const s of students) {
+      s.cards = await cardsOf(s.id); s.comments = await commentsOf(s.id);
+      s.cheers = await q('select kind, count(*)::int as n from cheers where owner_id = $1 group by kind', [s.id]);
+      delete s.id;
+    }
     return { ...(await settings(classId)), label: `${room.school} ${room.grade}학년 ${room.class_no}반`, students };
   }
 

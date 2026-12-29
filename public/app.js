@@ -289,7 +289,7 @@ function studentBox(s, i) {
   return `<div class="box"><div class="row"><b>${esc(s.name)}</b><span class="badge ${s.status}">${LABEL[s.status]}</span><span class="small">${s.cards.length}마리</span></div>
     ${s.cards.map(c => `<div class="mini">${img(c)}<div><b>${nameOf(c)}</b><br>나는 ${esc(c.a)}. 왜냐하면 ${esc(c.b)} 때문이에요.</div></div>`).join('')}
     ${(s.comments || []).length ? `<details><summary>댓글 ${s.comments.length}개</summary>${s.comments.map(c => commentHtml(c, 'drop')).join('')}</details>` : ''}
-    <p class="row">${s.status==='waiting' ? `<button data-do="approve" data-arg="${i}">공개하기</button>` : ''}
+    <p class="row">${s.cards.length ? `<button class="sub" data-do="pdf" data-arg="${i}">📄 PDF 저장</button>` : ''}${s.status==='waiting' ? `<button data-do="approve" data-arg="${i}">공개하기</button>` : ''}
     ${s.status!=='writing' ? `<button class="sub" data-do="reject" data-arg="${i}">다시 쓰게 하기</button>` : ''}</p></div>`;
 }
 function teacherView(picked) {
@@ -330,6 +330,11 @@ function teacherView(picked) {
     approve: i => change('setZoo', pw, t.students[i].name, 'open'),
     all: () => change('openAll', pw),
     reject: i => change('setZoo', pw, t.students[i].name, 'writing'),
+    pdf: async i => {
+      say('PDF를 만들고 있어요…');
+      try { await savePdf(t.label, t.students[i]); say('PDF를 저장했어요.'); }
+      catch (e) { console.error(e); say('PDF를 만들지 못했어요. 새로고침한 뒤 다시 해 주세요.'); }
+    },
     drop: async id => {
       const owner = t.students.find(s => (s.comments || []).some(c => c.id === id));
       if (owner && confirm('이 댓글을 지울까요?')) change('removeComment', pw, owner.name, id);
@@ -343,6 +348,32 @@ function teacherView(picked) {
     e.target.value = '';
     window.scrollTo(0,0);
   };
+}
+/* ---------- 학생 동물원 PDF ---------- */
+// 조각(제목, 동물 카드, 댓글)을 하나씩 그림으로 만들어 A4에 쌓는다. 조각이 쪽 사이에서 잘리지 않는다.
+async function savePdf(label, s) {
+  const sheet = document.createElement('div');
+  sheet.className = 'pdf-sheet';
+  const cheers = (s.cheers || []).map(c => `${esc(c.kind)} ${c.n}`).join(' · ');
+  sheet.innerHTML = `<div class="pdf-part pdf-title"><h2>🌿 ${esc(s.name)}의 마음 동물원</h2><p>${esc(label)}</p></div>
+    ${s.cards.map(c => `<div class="pdf-part pdf-card">${img(c)}<div><b>${nameOf(c)}</b><br>나는 ${esc(c.a)}.<br>왜냐하면 ${esc(c.b)} 때문이에요.</div></div>`).join('')}
+    <div class="pdf-part"><h3>💌 친구들이 보낸 마음</h3><p>${cheers || '아직 없어요.'}</p></div>
+    <div class="pdf-part"><h3>💬 친구들의 댓글</h3>${(s.comments || []).length ? '' : '<p>아직 없어요.</p>'}</div>
+    ${(s.comments || []).map(c => `<div class="pdf-part pdf-comment"><b>${esc(c.from)}</b>: ${esc(c.text)}</div>`).join('')}`;
+  document.body.appendChild(sheet);
+  try {
+    await Promise.all([...sheet.querySelectorAll('img')].map(i => i.decode()));
+    const pdf = new jspdf.jsPDF({ unit:'mm', format:'a4' }), margin = 15, width = 180, bottom = 282;
+    let y = margin;
+    for (const part of sheet.querySelectorAll('.pdf-part')) {
+      const canvas = await html2canvas(part, { scale:2, backgroundColor:'#ffffff' });
+      const height = canvas.height * width / canvas.width;
+      if (y + height > bottom) { pdf.addPage(); y = margin; }
+      pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', margin, y, width, height);
+      y += height + 3;
+    }
+    pdf.save(`${label}_${s.name}_동물원.pdf`.replace(/[\\/:*?"<>|]/g, '').replace(/ /g, '_'));
+  } finally { sheet.remove(); }
 }
 /* ---------- 엑셀 일괄 등록 ---------- */
 async function readRoster(file) {
