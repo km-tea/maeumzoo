@@ -1,7 +1,9 @@
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { purge } from './purge.mjs';
 
-const ANIMALS = ['giraffe','deer','sloth','fish','octopus','rabbit','rhino','bear','penguin','cricket','monkey','leopard','dog','custom'];
+const ANIMALS = ['giraffe','deer','sloth','fish','octopus','rabbit','rhino','bear','penguin','cricket','monkey','leopard','dog'];
+// 직접 그린 동물: custom, custom-2 ... custom-10
+const OWN = /^custom(-([2-9]|10))?$/;
 const CHEERS = ['나도 그래','반가워','더 알게 됐어'];
 const DRAWING = /^data:image\/(png|webp);base64,[A-Za-z0-9+/=]+$/;
 
@@ -11,8 +13,11 @@ const clean = (t, n) => String(t ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const hash = (password, salt = randomBytes(16).toString('hex')) => salt + ':' + scryptSync(password, salt, 32).toString('hex');
 const matches = (password, stored) => timingSafeEqual(Buffer.from(hash(password, stored.split(':')[0])), Buffer.from(stored));
+// '새싹초', '새싹 초등학교', '새싹초교'를 모두 '새싹초'로 맞춘다
+export const schoolName = (text) => clean(text, 40).normalize('NFC').replace(/ /g, '')
+  .replace(/(초등학교|초등|초교)$/, '초').replace(/중학교$/, '중').replace(/(고등학교|고교)$/, '고').slice(0, 30);
 function classKey(school, grade, classNo) {
-  const name = clean(school, 30).replace(/ /g, ''), g = Number(grade), c = Number(classNo);
+  const name = schoolName(school), g = Number(grade), c = Number(classNo);
   if (!name || !Number.isInteger(g) || g < 1 || g > 6 || !Number.isInteger(c) || c < 1 || c > 30) fail('학교 이름, 학년(1~6), 반(1~30)을 확인해 주세요.');
   return [name, g, c];
 }
@@ -42,16 +47,18 @@ export function createApi(q, env) {
     return row || fail('다시 들어와 주세요.');
   };
   const teacher = (token) => read(token, 'teacher').classId;
-  const toCard = (r) => ({ animal: r.animal, a: r.a, b: r.b, ...(r.animal === 'custom' ? { name: r.custom_name, img: r.drawing } : {}) });
+  const toCard = (r) => ({ animal: r.animal, a: r.a, b: r.b, ...(OWN.test(r.animal) ? { name: r.custom_name, img: r.drawing } : {}) });
   const cardsOf = async (id) => (await q('select * from cards where student_id = $1 order by created_at', [id])).map(toCard);
   const commentsOf = (id) => q('select c.id, s.name as "from", c.body as text from comments c join students s on s.id = c.sender_id where c.owner_id = $1 order by c.id', [id]);
   const setStatus = (id, status) => q('update students set status = $2 where id = $1', [id, status]);
 
   async function state(token) {
-    const s = await me(token), cfg = await settings(s.class_id);
+    const s = await me(token);
+    const [cfg, sent, cards, comments] = await Promise.all([settings(s.class_id),
+      q('select kind from cheers where owner_id = $1', [s.id]), cardsOf(s.id), commentsOf(s.id)]);
     const cheers = Object.fromEntries(CHEERS.map((c) => [c, 0]));
-    for (const r of await q('select kind from cheers where owner_id = $1', [s.id])) cheers[r.kind]++;
-    return { token, name: s.name, status: s.status, ...cfg, cards: await cardsOf(s.id), comments: await commentsOf(s.id), cheers };
+    for (const r of sent) cheers[r.kind]++;
+    return { token, name: s.name, status: s.status, ...cfg, cards, comments, cheers };
   }
   async function visitable(token, owner) {
     const s = await me(token);
@@ -61,14 +68,20 @@ export function createApi(q, env) {
   }
   async function teacherState(token) {
     const classId = teacher(token);
-    const [room] = await q('select school, grade, class_no from classes where id = $1', [classId]);
-    const students = await q('select id, name, status from students where class_id = $1 order by id', [classId]);
-    for (const s of students) {
-      s.cards = await cardsOf(s.id); s.comments = await commentsOf(s.id);
-      s.cheers = await q('select kind, count(*)::int as n from cheers where owner_id = $1 group by kind', [s.id]);
-      delete s.id;
-    }
-    return { ...(await settings(classId)), label: `${room.school} ${room.grade}학년 ${room.class_no}반`, students };
+    const inClass = 'join students s on s.id = x.STUDENT where s.class_id = $1';
+    const [[room], students, cards, comments, cheers, cfg] = await Promise.all([
+      q('select school, grade, class_no from classes where id = $1', [classId]),
+      q('select id, name, status from students where class_id = $1 order by id', [classId]),
+      q(`select x.* from cards x ${inClass.replace('STUDENT', 'student_id')} order by x.created_at`, [classId]),
+      q(`select x.id, x.owner_id, f.name as "from", x.body as text from comments x join students f on f.id = x.sender_id ${inClass.replace('STUDENT', 'owner_id')} order by x.id`, [classId]),
+      q(`select x.owner_id, x.kind, count(*)::int as n from cheers x ${inClass.replace('STUDENT', 'owner_id')} group by x.owner_id, x.kind`, [classId]),
+      settings(classId),
+    ]);
+    const list = students.map(({ id, name, status }) => ({ name, status,
+      cards: cards.filter((r) => r.student_id === id).map(toCard),
+      comments: comments.filter((r) => r.owner_id === id).map((r) => ({ id: r.id, from: r.from, text: r.text })),
+      cheers: cheers.filter((r) => r.owner_id === id).map((r) => ({ kind: r.kind, n: r.n })) }));
+    return { ...cfg, label: `${room.school} ${room.grade}학년 ${room.class_no}반`, students: list };
   }
 
   const api = {
@@ -90,10 +103,10 @@ export function createApi(q, env) {
     studentState: state,
     async saveCard(token, animal, a, b, name, img) {
       const s = await me(token), first = clean(a, 60), why = clean(b, 100);
-      if (!ANIMALS.includes(animal)) fail('동물을 골라 주세요.');
+      if (!ANIMALS.includes(animal) && !OWN.test(animal)) fail('동물을 골라 주세요.');
       if (!first || !why) fail('두 칸을 모두 써 주세요.');
       let custom = null, drawing = null;
-      if (animal === 'custom') {
+      if (OWN.test(animal)) {
         custom = clean(name, 12); drawing = String(img || '');
         if (!custom) fail('동물 이름을 지어 주세요.');
         if (!DRAWING.test(drawing) || drawing.length > 60000) fail('동물을 그려 주세요.');
@@ -177,10 +190,10 @@ export function createApi(q, env) {
         if (s.password && (s.password.length < 4 || s.password.length > 30)) fail(s.name + ' 학생의 비밀번호는 4~30자로 해 주세요.');
       }
       await q('delete from students where class_id = $1 and not (name in (select jsonb_array_elements_text($2::jsonb)))', [classId, JSON.stringify(names)]);
-      for (const s of list) {
-        if (!have.has(s.name)) await q('insert into students (class_id, name, password_hash) values ($1,$2,$3)', [classId, s.name, hash(s.password)]);
-        else if (s.password) await q('update students set password_hash = $3, fails = 0, locked_until = null where class_id = $1 and name = $2', [classId, s.name, hash(s.password)]);
-      }
+      await Promise.all(list.map((s) => {
+        if (!have.has(s.name)) return q('insert into students (class_id, name, password_hash) values ($1,$2,$3)', [classId, s.name, hash(s.password)]);
+        if (s.password) return q('update students set password_hash = $3, fails = 0, locked_until = null where class_id = $1 and name = $2', [classId, s.name, hash(s.password)]);
+      }));
       return teacherState(token);
     },
     async saveSettings(token, need, approve) {

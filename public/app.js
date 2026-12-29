@@ -24,6 +24,8 @@ const EXAMPLES = {
   dog:['궁금한 게 생기면 계속 생각해요','답을 꼭 알고 싶기']
 };
 const CHEERS = ['나도 그래','반가워','더 알게 됐어'];
+const isOwn = id => String(id).startsWith('custom');
+const OWN_MAX = 10;
 const picOf = id => `/img/${id === 'cricket' ? 'firefly' : id}.webp`;
 const byName = list => [...list].sort((x,y) => x.name.localeCompare(y.name, 'ko'));
 
@@ -32,14 +34,16 @@ async function call(action, ...args) {
   say('');
   const buttons = document.querySelectorAll('button:not(:disabled)');
   buttons.forEach(b => b.disabled = true);
+  const slow = setTimeout(() => say('잠시만 기다려 주세요…'), 400);
   try {
     const res = await fetch('/api', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ action, args }) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || '서버에 연결할 수 없어요. 잠시 뒤 다시 해 주세요.');
+    say('');
     return data.result;
   } catch (e) {
     say(e instanceof TypeError ? '인터넷 연결을 확인해 주세요.' : e.message); window.scrollTo(0,0); throw e;
-  } finally { buttons.forEach(b => b.disabled = false); }
+  } finally { clearTimeout(slow); buttons.forEach(b => b.disabled = false); }
 }
 // 새로고침해도 로그인 유지(탭을 닫으면 사라짐)
 function remember(v) { try { v ? sessionStorage.setItem('zoo', JSON.stringify(v)) : sessionStorage.removeItem('zoo'); } catch (e) {} }
@@ -59,8 +63,8 @@ const app = document.getElementById('app');
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const say = t => { document.getElementById('msg').textContent = t || ''; };
 const $ = id => document.getElementById(id);
-const nameOf = c => c.animal === 'custom' ? esc(c.name) : ANIMALS[c.animal][1];
-const srcOf = c => c.animal === 'custom' ? esc(c.img) : picOf(c.animal);
+const nameOf = c => isOwn(c.animal) ? esc(c.name) : ANIMALS[c.animal][1];
+const srcOf = c => isOwn(c.animal) ? esc(c.img) : picOf(c.animal);
 const img = c => `<img src="${srcOf(c)}" alt="${nameOf(c)}">`;
 let me = null, pw = '', teacher = null, tab = 'check';
 
@@ -76,7 +80,7 @@ function show(html, actions, wide) {
 const ZONE = { fish:'water', octopus:'water', penguin:'ice', bear:'ice', giraffe:'savanna', rhino:'savanna', leopard:'savanna', cricket:'night', custom:'mine' };
 // 내 구역 안에 동물마다 한 칸
 function zonesHtml(cards, buttons) {
-  return `<div class="zones">${cards.map(c => `<section class="zone ${ZONE[c.animal] || ''}">
+  return `<div class="zones">${cards.map(c => `<section class="zone ${ZONE[isOwn(c.animal) ? 'custom' : c.animal] || ''}">
     <span class="sign">${nameOf(c)}네 집</span><br>${img(c)}
     <p class="says">나는 ${esc(c.a)}.<br>왜냐하면 ${esc(c.b)} 때문이에요.</p>
     ${buttons ? `<p><button class="sub" data-do="edit" data-arg="${c.animal}">고치기</button>
@@ -164,7 +168,7 @@ function room() {
 /* ---------- 학생: 내 동물원 ---------- */
 function myZoo() {
   const have = me.cards.map(c => c.animal), left = me.need - have.length;
-  const own = me.cards.find(c => c.animal === 'custom');
+  const owns = have.filter(isOwn).length;
   const status = me.status === 'open' ? '내 동물원이 열렸어요!' :
     me.status === 'waiting' ? '선생님이 확인하고 있어요.' :
     left > 0 ? `동물 친구를 ${left}마리 더 만나면 문을 열 수 있어요.` : '이제 동물원 문을 열 수 있어요!';
@@ -176,12 +180,13 @@ function myZoo() {
       : '<button data-do="visit">우리 반 동물원 가기</button>'}</p>
     ${me.cards.length ? '<h2>🏡 내 동물원</h2>' + zonesHtml(me.cards, true) : ''}
     <h2>나를 닮은 동물을 골라요</h2>
-    <div class="grid"><button class="animal ${own?'done':'empty'}" data-do="edit" data-arg="custom">
-      <span class="pic">${own ? img(own) : '<span class="blank">✏️</span>'}</span><b>${own ? nameOf(own)+' ✔' : '내가 그리는 동물'}</b><br><span class="small">직접 그려요</span></button>${Object.keys(ANIMALS).filter(id => id !== 'custom').map(id => `<button class="animal ${have.includes(id)?'done':''}" data-do="edit" data-arg="${id}">
+    <div class="grid"><button class="animal ${owns?'done':'empty'}" data-do="draw" ${owns >= OWN_MAX ? 'disabled' : ''}>
+      <span class="pic"><span class="blank">✏️</span></span><b>${owns ? '하나 더 그리기' : '내가 그리는 동물'}</b><br><span class="small">${owns ? `${owns}마리 그렸어요` : '직접 그려요'}</span></button>${Object.keys(ANIMALS).filter(id => id !== 'custom').map(id => `<button class="animal ${have.includes(id)?'done':''}" data-do="edit" data-arg="${id}">
       <span class="pic"><img src="${picOf(id)}" alt=""></span><b>${ANIMALS[id][1]}</b>${have.includes(id)?' ✔':''}<br><span class="small">${ANIMALS[id][2]}</span></button>`).join('')}</div>
     ${me.comments.length ? '<h2>친구들이 남긴 댓글</h2>' + me.comments.map(c => commentHtml(c)).join('') : ''}
     `, {
     edit: id => editor(id),
+    draw: () => editor(['custom', ...Array.from({ length: OWN_MAX - 1 }, (_, i) => 'custom-' + (i + 2))].find(id => !have.includes(id))),
     remove: async id => { if (confirm('이 동물 카드를 지울까요?')) { me = await call('deleteCard', me.token, id); myZoo(); } },
     open: async () => { me = await call('openZoo', me.token); myZoo(); if (me.status === 'waiting') notice('내 모습도, 친구의 모습도 모두 소중해요.'); },
     visit: () => zooPark(),
@@ -194,7 +199,7 @@ function myZoo() {
 const COLORS = ['#33302a','#e0483e','#f28c28','#f4c430','#4caf50','#2f86d6','#8e5bc2','#f48fb1','#8d5b3e'];
 function editor(id) {
   const c = me.cards.find(x => x.animal === id) || {a:'', b:'', name:'', img:''};
-  const own = id === 'custom';
+  const own = isOwn(id);
   const ex = own ? ['밤에도 눈이 반짝여요','궁금한 것이 많기'] : EXAMPLES[id];
   say('');
   let pad = null;
@@ -349,9 +354,19 @@ function teacherView(picked) {
     window.scrollTo(0,0);
   };
 }
+/* ---------- 큰 도구 파일은 선생님이 쓸 때만 불러온다 ---------- */
+const loaded = {};
+const load = name => loaded[name] ||= new Promise((ok, no) => {
+  const el = document.createElement('script');
+  el.src = `/vendor/${name}.min.js`;
+  el.onload = ok;
+  el.onerror = () => { delete loaded[name]; el.remove(); no(new Error('파일을 불러오지 못했어요. 다시 해 주세요.')); };
+  document.head.appendChild(el);
+});
 /* ---------- 학생 동물원 PDF ---------- */
 // 조각(제목, 동물 카드, 댓글)을 하나씩 그림으로 만들어 A4에 쌓는다. 조각이 쪽 사이에서 잘리지 않는다.
 async function savePdf(label, s) {
+  await Promise.all([load('html2canvas'), load('jspdf.umd')]);
   const sheet = document.createElement('div');
   sheet.className = 'pdf-sheet';
   const cheers = (s.cheers || []).map(c => `${esc(c.kind)} ${c.n}`).join(' · ');
@@ -377,6 +392,7 @@ async function savePdf(label, s) {
 }
 /* ---------- 엑셀 일괄 등록 ---------- */
 async function readRoster(file) {
+  await load('read-excel-file');
   let result;
   try { result = await readXlsxFile(file); }
   catch (e) { throw new Error('엑셀 파일(.xlsx)을 열 수 없어요. 양식을 사용해 주세요.'); }
