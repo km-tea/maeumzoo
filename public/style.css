@@ -73,3 +73,11 @@ canvas{display:block;width:100%;max-width:360px;aspect-ratio:1;margin:0 auto;bac
 .pdf-card img{width:130px;height:130px;object-fit:contain;flex:none}
 .pdf-card>div{flex:1;min-width:0}
 .pdf-comment{background:#fff6d8;border-radius:12px}
+
+/* 교사 목록 */
+#find { width:100%; box-sizing:border-box; margin:8px 0; }
+.line { display:flex; flex-wrap:wrap; align-items:center; gap:12px; width:100%; margin:6px 0; min-height:52px; background:#fff; color:#33302a; border:2px solid #d8ccb4; text-align:left; }
+.line b { flex:1; min-width:5em; }
+.pager { justify-content:center; }
+button.stat { color:#33302a; background:#fff; border:2px solid transparent; }
+button.stat.on { border-color:#4a7c3a; background:#eef6e6; }

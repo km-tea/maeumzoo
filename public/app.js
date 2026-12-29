@@ -153,7 +153,7 @@ function home() {
     },
     teacher: async () => {
       pw = (await call('teacherLogin', ...room(), $('pw').value)).token; remember({ t:pw });
-      teacher = await call('teacherState', pw); tab = teacher.students.length ? 'check' : 'setup'; teacherView();
+      teacher = await call('teacherState', pw); list.filter = ''; resetList(); tab = teacher.students.length ? 'check' : 'setup'; teacherView();
     }
   });
 }
@@ -293,22 +293,40 @@ const LABEL = { writing:'작성 중', waiting:'확인 기다림', open:'공개' 
 function studentBox(s, i) {
   return `<div class="box"><div class="row"><b>${esc(s.name)}</b><span class="badge ${s.status}">${LABEL[s.status]}</span><span class="small">${s.cards.length}마리</span></div>
     ${s.cards.map(c => `<div class="mini">${img(c)}<div><b>${nameOf(c)}</b><br>나는 ${esc(c.a)}. 왜냐하면 ${esc(c.b)} 때문이에요.</div></div>`).join('')}
-    ${(s.comments || []).length ? `<details><summary>댓글 ${s.comments.length}개</summary>${s.comments.map(c => commentHtml(c, 'drop')).join('')}</details>` : ''}
+    <h3>💬 댓글 ${s.comments.length}개</h3>${s.comments.map(c => commentHtml(c, 'drop')).join('') || '<p class="small">아직 댓글이 없어요.</p>'}
     <p class="row">${s.cards.length ? `<button class="sub" data-do="pdf" data-arg="${i}">📄 PDF 저장</button>` : ''}${s.status==='waiting' ? `<button data-do="approve" data-arg="${i}">공개하기</button>` : ''}
     ${s.status!=='writing' ? `<button class="sub" data-do="reject" data-arg="${i}">다시 쓰게 하기</button>` : ''}</p></div>`;
 }
-function teacherView(picked) {
+/* ---------- 교사 목록: 이름 검색 + 페이지 넘김 ---------- */
+const PER_PAGE = 8;
+const list = { filter:'', word:'', page:0, name:'' };
+const resetList = () => Object.assign(list, { word:'', page:0, name:'' });
+function listHtml(students) {
+  const word = list.word.replace(/\s/g, '');
+  const found = students.filter(s => s.name.replace(/\s/g, '').includes(word));
+  const pages = Math.max(1, Math.ceil(found.length / PER_PAGE));
+  list.page = Math.min(list.page, pages - 1);
+  const rows = found.slice(list.page * PER_PAGE, (list.page + 1) * PER_PAGE).map(s => `<button class="line" data-do="pick" data-arg="${esc(s.name)}">
+    <b>${esc(s.name)}</b><span class="badge ${s.status}">${LABEL[s.status]}</span><span>🐾 ${s.cards.length}마리</span><span>💬 ${s.comments.length}개</span><span>보기 ›</span></button>`).join('');
+  return `${rows || `<p class="box">${word ? '찾는 이름이 없어요.' : '아직 없어요.'}</p>`}
+    <p class="row pager"><button class="sub" data-do="page" data-arg="-1" ${list.page ? '' : 'disabled'}>‹ 이전</button>
+    <span>${list.page + 1} / ${pages}</span><button class="sub" data-do="page" data-arg="1" ${list.page < pages - 1 ? '' : 'disabled'}>다음 ›</button></p>`;
+}
+function teacherView() {
   const t = teacher, sorted = byName(t.students);
   const of = k => sorted.filter(s => s.status === k);
   const open = of('open');
-  const column = (title, k) => `<section><h2>${title} ${of(k).length}</h2>${of(k).map(s => studentBox(s, t.students.indexOf(s))).join('') || '<p class="small">없어요.</p>'}</section>`;
+  if (!list.filter) list.filter = of('waiting').length ? 'waiting' : 'open';
+  const shown = () => tab === 'park' ? open : list.filter === 'all' ? sorted : of(list.filter);
+  const picked = sorted.find(s => s.name === list.name);
+  const search = () => `<input id="find" type="search" placeholder="🔍 학생 이름 검색" aria-label="학생 이름 검색" value="${esc(list.word)}">
+    <div id="list">${listHtml(shown())}</div>`;
+  const detail = () => `<p><button class="sub" data-do="map">‹ 목록으로</button></p>${studentBox(picked, t.students.indexOf(picked))}`;
   const body = {
-    check: () => `<div class="stats">${[['전체 학생',t.students.length],['작성 중',of('writing').length],['확인 기다림',of('waiting').length],['공개',open.length]]
-        .map(([k,v]) => `<div class="stat">${k}<b>${v}</b></div>`).join('')}</div>
-      ${of('waiting').length > 1 ? '<p><button data-do="all">기다리는 동물원 모두 공개</button></p>' : ''}
-      <div class="cols">${column('⏳ 확인 기다림','waiting')}${column('✅ 공개','open')}${column('✏️ 작성 중','writing')}</div>`,
-    park: () => picked ? `<p><button class="sub" data-do="map">지도로 돌아가기</button></p><h2>${esc(picked.name)}의 동물원</h2>${zonesHtml(picked.cards)}`
-      : parkHtml(open, ''),
+    check: () => picked ? detail() : `<div class="stats">${[['all','전체 학생',t.students.length],['writing','작성 중',of('writing').length],['waiting','확인 기다림',of('waiting').length],['open','공개',open.length]]
+        .map(([f,k,v]) => `<button class="stat ${list.filter===f?'on':''}" data-do="filter" data-arg="${f}" aria-pressed="${list.filter===f}">${k}<b>${v}</b></button>`).join('')}</div>
+      ${of('waiting').length > 1 ? '<p><button data-do="all">기다리는 동물원 모두 공개</button></p>' : ''}${search()}`,
+    park: () => picked ? detail() : search(),
     setup: () => `<div class="cols"><div class="box"><h2>학생 명단</h2><p class="small">한 줄에 <b>이름, 비밀번호</b>를 써 주세요. 예: 민지, 1234<br>이미 등록한 학생은 이름만 두면 비밀번호가 유지되고, 새로 쓰면 바뀌어요.</p>
         <p><a class="btn" href="/roster_template.xlsx" download="학생명단_양식.xlsx">① 엑셀 양식 내려받기</a></p>
         <label>② 작성한 엑셀 파일 불러오기<input id="xlsx" type="file" accept=".xlsx"></label>
@@ -323,9 +341,12 @@ function teacherView(picked) {
   show(`<div class="row"><b>${esc(t.label)} · 교사 화면</b><button class="sub" data-do="refresh">새로고침</button><button class="sub" data-do="out">나가기</button></div>
     <nav class="tabs">${[['check','동물원 확인'],['park','우리 반 동물원'],['setup','명단·설정']].map(([k,v]) => `<button class="${tab===k?'on':''}" data-do="tab" data-arg="${k}">${v}</button>`).join('')}</nav>
     ${body[tab]()}`, {
-    tab: k => { tab = k; say(''); teacherView(); },
-    refresh, out: home, map: () => teacherView(),
-    go: i => teacherView(open[i]),
+    tab: k => { tab = k; resetList(); say(''); teacherView(); },
+    filter: f => { list.filter = f; resetList(); teacherView(); },
+    pick: name => { list.name = name; teacherView(); },
+    page: d => { list.page += Number(d); $('list').innerHTML = listHtml(shown()); },
+    refresh, out: () => { list.filter = ''; resetList(); home(); },
+    map: () => { list.name = ''; teacherView(); },
     roster: () => {
       const next = $('roster').value.split('\n').map(x => x.split(/[,\t]/)[0].replace(/\s+/g,' ').trim()).filter(Boolean);
       const gone = t.students.filter(s => !next.includes(s.name) && s.cards.length).map(s => s.name);
@@ -345,6 +366,7 @@ function teacherView(picked) {
       if (owner && confirm('이 댓글을 지울까요?')) change('removeComment', pw, owner.name, id);
     }
   }, true);
+  if ($('find')) $('find').oninput = e => { list.word = e.target.value; list.page = 0; $('list').innerHTML = listHtml(shown()); };
   if ($('xlsx')) $('xlsx').onchange = async e => {
     const file = e.target.files[0];
     if (!file) return;
