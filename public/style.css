@@ -81,3 +81,4 @@ canvas{display:block;width:100%;max-width:360px;aspect-ratio:1;margin:0 auto;bac
 .pager { justify-content:center; }
 button.stat { color:#33302a; background:#fff; border:2px solid transparent; }
 button.stat.on { border-color:#4a7c3a; background:#eef6e6; }
+.pdf-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:8px;margin:8px 0;align-items:start}

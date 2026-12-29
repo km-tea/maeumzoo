@@ -319,7 +319,7 @@ function teacherView() {
   if (!list.filter) list.filter = of('waiting').length ? 'waiting' : 'open';
   const shown = () => tab === 'park' ? open : list.filter === 'all' ? sorted : of(list.filter);
   const picked = sorted.find(s => s.name === list.name);
-  const search = () => `<input id="find" type="search" placeholder="🔍 학생 이름 검색" aria-label="학생 이름 검색" value="${esc(list.word)}">
+  const search = () => `<p><button class="sub" data-do="pdfAll">📦 우리 반 PDF 모두 저장</button></p><input id="find" type="search" placeholder="🔍 학생 이름 검색" aria-label="학생 이름 검색" value="${esc(list.word)}">
     <div id="list">${listHtml(shown())}</div>`;
   const detail = () => `<p><button class="sub" data-do="map">‹ 목록으로</button></p>${studentBox(picked, t.students.indexOf(picked))}`;
   const body = {
@@ -356,6 +356,7 @@ function teacherView() {
     approve: i => change('setZoo', pw, t.students[i].name, 'open'),
     all: () => change('openAll', pw),
     reject: i => change('setZoo', pw, t.students[i].name, 'writing'),
+    pdfAll: () => saveAllPdf(t.label, sorted),
     pdf: async i => {
       say('PDF를 만들고 있어요…');
       try { await savePdf(t.label, t.students[i]); say('PDF를 저장했어요.'); }
@@ -387,30 +388,74 @@ const load = name => loaded[name] ||= new Promise((ok, no) => {
 });
 /* ---------- 학생 동물원 PDF ---------- */
 // 조각(제목, 동물 카드, 댓글)을 하나씩 그림으로 만들어 A4에 쌓는다. 조각이 쪽 사이에서 잘리지 않는다.
-async function savePdf(label, s) {
+const fileName = text => text.replace(/[\\/:*?"<>|]/g, '').replace(/ /g, '_');
+async function savePdf(label, s, keep) {
   await Promise.all([load('html2canvas'), load('jspdf.umd')]);
   const sheet = document.createElement('div');
   sheet.className = 'pdf-sheet';
   const cheers = (s.cheers || []).map(c => `${esc(c.kind)} ${c.n}`).join(' · ');
   sheet.innerHTML = `<div class="pdf-part pdf-title"><h2>🌿 ${esc(s.name)}의 마음 동물원</h2><p>${esc(label)}</p></div>
-    ${s.cards.map(c => `<div class="pdf-part pdf-card">${img(c)}<div><b>${nameOf(c)}</b><br>나는 ${esc(c.a)}.<br>왜냐하면 ${esc(c.b)} 때문이에요.</div></div>`).join('')}
+    <div class="pdf-grid">${s.cards.map(c => `<div class="pdf-part pdf-card">${img(c)}<div><b>${nameOf(c)}</b><br>나는 ${esc(c.a)}.<br>왜냐하면 ${esc(c.b)} 때문이에요.</div></div>`).join('')}</div>
     <div class="pdf-part"><h3>💌 친구들이 보낸 마음</h3><p>${cheers || '아직 없어요.'}</p></div>
     <div class="pdf-part"><h3>💬 친구들의 댓글</h3>${(s.comments || []).length ? '' : '<p>아직 없어요.</p>'}</div>
-    ${(s.comments || []).map(c => `<div class="pdf-part pdf-comment"><b>${esc(c.from)}</b>: ${esc(c.text)}</div>`).join('')}`;
+    <div class="pdf-grid">${(s.comments || []).map(c => `<div class="pdf-part pdf-comment"><b>${esc(c.from)}</b>: ${esc(c.text)}</div>`).join('')}</div>`;
   document.body.appendChild(sheet);
   try {
     await Promise.all([...sheet.querySelectorAll('img')].map(i => i.decode()));
-    const pdf = new jspdf.jsPDF({ unit:'mm', format:'a4' }), margin = 15, width = 180, bottom = 282;
-    let y = margin;
-    for (const part of sheet.querySelectorAll('.pdf-part')) {
-      const canvas = await html2canvas(part, { scale:2, backgroundColor:'#ffffff' });
-      const height = canvas.height * width / canvas.width;
-      if (y + height > bottom) { pdf.addPage(); y = margin; }
-      pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', margin, y, width, height);
-      y += height + 3;
-    }
-    pdf.save(`${label}_${s.name}_동물원.pdf`.replace(/[\\/:*?"<>|]/g, '').replace(/ /g, '_'));
+    // A4 한 장에 맞춘다: 내용이 길면 종이 폭을 넓혀 여러 칸으로 배치한 뒤 통째로 줄인다
+    const pdf = new jspdf.jsPDF({ unit:'mm', format:'a4' }), margin = 12, width = 186, height = 273;
+    for (let w = 680; w <= 2040 && sheet.offsetHeight > sheet.offsetWidth * height / width; w += 170) sheet.style.width = `${w}px`;
+    const canvas = await html2canvas(sheet, { scale:2, backgroundColor:'#ffffff' });
+    const fit = Math.min(width / canvas.width, height / canvas.height);
+    pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', margin + (width - canvas.width * fit) / 2, margin, canvas.width * fit, canvas.height * fit);
+    const name = fileName(`${label}_${s.name}_동물원.pdf`);
+    if (keep) return { name, data: new Uint8Array(pdf.output('arraybuffer')) };
+    pdf.save(name);
   } finally { sheet.remove(); }
+}
+/* ---------- 모두 PDF 저장: 압축 파일(zip) 하나로 묶는다 ---------- */
+const CRC = Array.from({ length:256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+function makeZip(files) {
+  const parts = [], index = [];
+  let at = 0;
+  const bytes = list => new Uint8Array(list.flatMap(([v, n]) => Array.from({ length:n }, (_, i) => (v >>> (8 * i)) & 255)));
+  for (const f of files) {
+    const name = new TextEncoder().encode(f.name);
+    let crc = 0xffffffff;
+    for (const b of f.data) crc = CRC[(crc ^ b) & 255] ^ (crc >>> 8);
+    crc = (crc ^ 0xffffffff) >>> 0;
+    // 버전, UTF-8 이름 표시, 압축 없음, 시각, 날짜, 검사값, 크기, 이름 길이
+    const info = [[20,2],[0x800,2],[0,2],[0,2],[0x21,2],[crc,4],[f.data.length,4],[f.data.length,4],[name.length,2],[0,2]];
+    const head = bytes([[0x04034b50,4], ...info]);
+    index.push(bytes([[0x02014b50,4],[20,2], ...info, [0,2],[0,2],[0,2],[0,4],[at,4]]), name);
+    parts.push(head, name, f.data);
+    at += head.length + name.length + f.data.length;
+  }
+  const size = index.reduce((n, p) => n + p.length, 0);
+  return new Blob([...parts, ...index, bytes([[0x06054b50,4],[0,4],[files.length,2],[files.length,2],[size,4],[at,4],[0,2]])], { type:'application/zip' });
+}
+let saving = false;
+async function saveAllPdf(label, students) {
+  if (saving) return;
+  const targets = students.filter(s => s.cards.length);
+  if (!targets.length) return say('저장할 동물원이 아직 없어요.');
+  saving = true;
+  try {
+    const files = [];
+    for (const [i, s] of targets.entries()) {
+      say(`PDF를 만들고 있어요… ${i + 1} / ${targets.length}명 (화면을 닫지 마세요)`);
+      files.push(await savePdf(label, s, true));
+    }
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(makeZip(files));
+    link.download = fileName(`${label}_마음동물원_모두.zip`);
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    say(`${files.length}명의 PDF를 압축 파일 하나로 저장했어요.`);
+  } catch (e) {
+    console.error(e);
+    say('PDF를 모두 만들지 못했어요. 새로고침한 뒤 다시 해 주세요.');
+  } finally { saving = false; }
 }
 /* ---------- 엑셀 일괄 등록 ---------- */
 async function readRoster(file) {
