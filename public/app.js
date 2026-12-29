@@ -305,6 +305,9 @@ function teacherView(picked) {
     park: () => picked ? `<p><button class="sub" data-do="map">지도로 돌아가기</button></p><h2>${esc(picked.name)}의 동물원</h2>${zonesHtml(picked.cards)}`
       : parkHtml(open, ''),
     setup: () => `<div class="cols"><div class="box"><h2>학생 명단</h2><p class="small">한 줄에 <b>이름, 비밀번호</b>를 써 주세요. 예: 민지, 1234<br>이미 등록한 학생은 이름만 두면 비밀번호가 유지되고, 새로 쓰면 바뀌어요.</p>
+        <p><a class="btn" href="/roster_template.xlsx" download="학생명단_양식.xlsx">① 엑셀 양식 내려받기</a></p>
+        <label>② 작성한 엑셀 파일 불러오기<input id="xlsx" type="file" accept=".xlsx"></label>
+        <p class="small">불러온 학생은 아래 칸에 더해져요. 확인한 뒤 <b>③ 명단 저장</b>을 눌러야 등록돼요.</p>
         <textarea id="roster" rows="10">${esc(t.students.map(s => s.name).join('\n'))}</textarea><p><button data-do="roster">명단 저장</button></p></div>
       <div><div class="box"><p class="small">🗓️ 학생 기록은 명단에 등록한 날부터 1년이 지나면 자동으로 삭제돼요.</p><h2>활동 설정</h2><label>문을 열려면 필요한 동물 수 <input id="need" type="number" min="1" max="14" value="${t.need}"></label>
         <p><label><input id="approve" type="checkbox" style="width:auto" ${t.approve?'checked':''}> 선생님이 확인한 뒤 공개하기</label></p><button data-do="settings">설정 저장</button></div>
@@ -332,6 +335,37 @@ function teacherView(picked) {
       if (owner && confirm('이 댓글을 지울까요?')) change('removeComment', pw, owner.name, id);
     }
   }, true);
+  if ($('xlsx')) $('xlsx').onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try { say(addToRoster(await readRoster(file)) + '명을 불러왔어요. 확인한 뒤 명단 저장을 눌러 주세요.'); }
+    catch (err) { say(err.message); }
+    e.target.value = '';
+    window.scrollTo(0,0);
+  };
+}
+/* ---------- 엑셀 일괄 등록 ---------- */
+async function readRoster(file) {
+  let result;
+  try { result = await readXlsxFile(file); }
+  catch (e) { throw new Error('엑셀 파일(.xlsx)을 열 수 없어요. 양식을 사용해 주세요.'); }
+  // 라이브러리 버전에 따라 행 목록 또는 시트 목록을 돌려준다
+  const rows = Array.isArray(result[0]) ? result : result[0].data;
+  const head = (rows[0] || []).map(v => String(v ?? '').trim());
+  if (head[0] !== '이름' || head[1] !== '비밀번호') throw new Error('첫 줄은 이름, 비밀번호여야 해요. 양식을 사용해 주세요.');
+  const list = rows.slice(1).map(r => ({ name:String(r[0] ?? '').replace(/\s+/g,' ').trim(), password:String(r[1] ?? '').trim() })).filter(x => x.name);
+  if (!list.length) throw new Error('파일에 학생 이름이 없어요.');
+  if (list.some(x => /[,\t]/.test(x.name))) throw new Error('이름에는 쉼표를 쓸 수 없어요.');
+  const names = list.map(x => x.name), dup = names.find((n,i) => names.indexOf(n) !== i);
+  if (dup) throw new Error('파일에 같은 이름이 있어요: ' + dup);
+  return list;
+}
+// 기존 명단은 지우지 않고 더하거나 비밀번호만 바꾼다
+function addToRoster(list) {
+  const lines = new Map($('roster').value.split('\n').filter(x => x.trim()).map(x => [x.split(/[,\t]/)[0].replace(/\s+/g,' ').trim(), x]));
+  list.forEach(x => lines.set(x.name, x.password ? `${x.name}, ${x.password}` : lines.get(x.name) || x.name));
+  $('roster').value = [...lines.values()].join('\n');
+  return list.length;
 }
 resume();
 
